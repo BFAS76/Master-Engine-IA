@@ -1,3 +1,8 @@
+import json
+import re
+from numbers import Real
+
+import numpy as np
 import streamlit as st
 import streamlit.components.v1 as components
 import pandas as pd
@@ -23,6 +28,47 @@ st.markdown("""
 
 
 _PERIODO = {"5m": "5d", "15m": "60d", "1h": "730d", "4h": "730d", "1d": "5y"}
+_MANUAL_TICKER_PATTERN = re.compile(r"[A-Z0-9^._=-]{1,32}", re.ASCII)
+
+
+def validar_ticker_manual(value: str) -> str:
+    """Normalize and validate a Yahoo-style ticker accepted at the UI boundary."""
+    normalized = value.strip().upper()
+    if not _MANUAL_TICKER_PATTERN.fullmatch(normalized):
+        raise ValueError("Formato de ticker manual inválido")
+    return normalized
+
+
+def _simulation_direction(prob_alta: float) -> str:
+    """Classify a finite simulated percentage without forcing a directional tie."""
+    error_message = "prob_alta must be a finite real between 0 and 100"
+    if isinstance(prob_alta, (bool, np.bool_)) or not isinstance(prob_alta, Real):
+        raise ValueError(error_message)
+
+    try:
+        probability = float(prob_alta)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(error_message) from exc
+
+    if not np.isfinite(probability) or not 0.0 <= probability <= 100.0:
+        raise ValueError("prob_alta must be a finite real between 0 and 100")
+    if probability > 50.0:
+        return "ALTA"
+    if probability < 50.0:
+        return "BAIXA"
+    return "NEUTRO"
+
+
+def _trade_direction(simulation_direction: str) -> str:
+    """Map the simulation state to the chart and risk-management direction."""
+    mapping = {"ALTA": "COMPRA", "BAIXA": "VENDA", "NEUTRO": "NEUTRO"}
+    try:
+        return mapping[simulation_direction]
+    except (KeyError, TypeError) as exc:
+        raise ValueError(
+            "simulation_direction must be ALTA, BAIXA, or NEUTRO"
+        ) from exc
+
 
 @st.cache_data(ttl=3600, show_spinner="A carregar dados de mercado...")
 def carregar_dados(ticker: str, intervalo: str) -> pd.DataFrame:
@@ -57,9 +103,16 @@ tv_interval = tf_map[timeframe_str]
 
 ticker_manual = st.sidebar.text_input("Ticker Manual (Ex: AAPL / EURUSD=X)", "")
 if ticker_manual:
-    ticker_yf = ticker_manual
-    ticker_tv = ticker_manual.replace("=X", "").replace("-USD", "USDT").split(".")[0]
-    ativo_label = ticker_manual
+    try:
+        ticker_validado = validar_ticker_manual(ticker_manual)
+    except ValueError:
+        st.sidebar.error(
+            "Ticker inválido. Use 1–32 caracteres: letras, números, ^, ., _, = ou -."
+        )
+    else:
+        ticker_yf = ticker_validado
+        ticker_tv = ticker_validado.replace("=X", "").replace("-USD", "USDT").split(".")[0]
+        ativo_label = ticker_validado
 
 # --- DADOS + MOTOR ---
 df_raw = carregar_dados(ticker_yf, timeframe_str)
@@ -72,36 +125,30 @@ engine = InstitutionalEngine(df_raw)
 df, s, idx_h, idx_l = engine.processar_tudo()
 u = df.iloc[-1]
 
-direcao = "COMPRA" if s["prob_alta"] > 50 else "VENDA"
+simulation_direction = _simulation_direction(s["prob_alta"])
+direcao = _trade_direction(simulation_direction)
 tendencia = "ALTA" if u["Close"] > df["EMA_200"].iloc[-1] else "BAIXA"
 
-r = u["ATR"] * 1.5
-if direcao == "COMPRA":
-    sl  = u["Close"] - r
-    tp1 = u["Close"] + r
-    tp2 = u["Close"] + r * 2
-    tp3 = u["Close"] + r * 3
+if direcao == "NEUTRO":
+    sl = tp1 = tp2 = tp3 = None
 else:
-    sl  = u["Close"] + r
-    tp1 = u["Close"] - r
-    tp2 = u["Close"] - r * 2
-    tp3 = u["Close"] - r * 3
+    r = u["ATR"] * 1.5
+    if direcao == "COMPRA":
+        sl  = u["Close"] - r
+        tp1 = u["Close"] + r
+        tp2 = u["Close"] + r * 2
+        tp3 = u["Close"] + r * 3
+    else:
+        sl  = u["Close"] + r
+        tp1 = u["Close"] - r
+        tp2 = u["Close"] - r * 2
+        tp3 = u["Close"] - r * 3
 
 # Order Blocks
 lista_obs_texto = ""
 for _, row in df[df["OB"]].tail(3).iterrows():
     tipo = "BULLISH OB" if row["Close"] > row["Open"] else "BEARISH OB"
     lista_obs_texto += f"  - {tipo} validado em {row['Close']:.2f}\n"
-
-# Harmónicos
-fib_ratios = {"Gartley": 0.618, "Cypher": 0.786, "Bat": 0.886, "Shark": 1.13, "Crab": 1.618}
-harmonics_text = ""
-for padrao, ideal in fib_ratios.items():
-    diff = abs(s["retracao"] - ideal)
-    if diff < 0.15:
-        completion = max(0, 100 - diff * 500)
-        bias = "BULLISH" if direcao == "COMPRA" else "BEARISH"
-        harmonics_text += f"  - {padrao} ({bias}): {completion:.0f}% completo | Confiança: {completion-5:.0f}%\n"
 
 # Elliott
 if tendencia == "ALTA":
@@ -123,13 +170,15 @@ else:
 
 # --- GRÁFICO TRADINGVIEW ---
 st.subheader(f"📈 Gráfico Oficial - {ativo_label} | by BFAS76 Charts")
+ticker_tv_json = json.dumps(ticker_tv, ensure_ascii=True)
+tv_interval_json = json.dumps(tv_interval, ensure_ascii=True)
 components.html(f"""
 <div class="tradingview-widget-container" style="height:650px;width:100%">
   <div id="tv_chart_main" style="height:calc(100% - 32px);width:100%"></div>
   <script src="https://s3.tradingview.com/tv.js"></script>
   <script>
   new TradingView.widget({{
-    "autosize": true, "symbol": "{ticker_tv}", "interval": "{tv_interval}",
+    "autosize": true, "symbol": {ticker_tv_json}, "interval": {tv_interval_json},
     "timezone": "Etc/UTC", "theme": "dark", "style": "1", "locale": "pt",
     "enable_publishing": false, "hide_side_toolbar": false,
     "allow_symbol_change": true, "backgroundColor": "#0e1117",
@@ -152,15 +201,18 @@ with st.expander("📊 DADOS DE MERCADO E ANÁLISE TÉCNICA"):
     print_terminal(f"""
 • Preço Atual (IA): {u['Close']:.2f} (ATR: {u['ATR']:.5f})
 • Variação 24h: {s['var_24h']:.2f}% (Alta: {s['alta_24h']:.2f} | Baixa: {s['baixa_24h']:.2f})
-• Tendência Principal: {tendencia} | Sinal Geral: {direcao}
+• Tendência Principal: {tendencia} | Direção da simulação: {simulation_direction}
 • RSI (14): {s['rsi']:.2f} | MACD: {s['macd']}
 • Stochastic: {s['stoch_k']:.1f}%K / {s['stoch_d']:.1f}%D
-• Sinais Totais (44): ✅ {s['sc']} COMPRA | ❌ {s['sv']} VENDA | ➖ {s['sn']} NEUTRO
+• Pontuação heurística:
+  - Pontuação COMPRA: {s['sc']}
+  - Pontuação VENDA: {s['sv']}
+• Pontuação interna baseada em RSI, MACD e EMA-200; não representa uma contagem de sinais independentes.
     """)
 
 with st.expander("🏦 SMART MONEY CONCEPTS (SMC)"):
     print_terminal(f"""
-• Viés Institucional: {'BULLISH' if s['prob_alta'] > 50 else 'BEARISH'}
+• Direção predominante da simulação: {simulation_direction}
 • Order Blocks (Zonas validadas):
 {lista_obs_texto.rstrip()}
 • Fair Value Gaps (FVGs): {s['fvg']} zonas macro
@@ -175,24 +227,34 @@ with st.expander("📐 WEGD (Wyckoff, Elliott, Gann, Dow)"):
     """)
 
 with st.expander("🎯 PADRÕES HARMÓNICOS (Fibonacci)"):
-    harm_final = harmonics_text.rstrip() or "  - A aguardar formação estrutural."
-    print_terminal(f"""
-• Padrões detectados por retração real:
-{harm_final}
+    print_terminal("""
+• O gráfico apresenta apenas padrões Gartley, Bat e Crab validados pela estrutura XABCD.
+• A qualidade estrutural mede proximidade aos rácios definidos no modelo; não representa probabilidade de sucesso.
     """)
 
 with st.expander("🎲 MONTE CARLO & ESTATÍSTICAS (8000 Simulações)"):
     print_terminal(f"""
-• Probabilidade de Alta: {s['prob_alta']:.1f}% | Baixa: {s['prob_baixa']:.1f}%
+• Cenários simulados acima do preço atual: {s['prob_alta']:.1f}%
+• Cenários simulados abaixo do preço atual: {s['prob_baixa']:.1f}%
+• Simulação baseada no drift e na volatilidade históricos; não constitui previsão validada.
 • Alvo Mediano: {s['alvo_med']:.2f}
 • Alvo Bullish Extremo: {s['alvo_bull']:.2f} | Alvo Bearish: {s['alvo_bear']:.2f}
 • Sharpe Ratio: {s['sharpe']:.2f} | Max Drawdown: {s['max_dd']:.2f}%
     """)
 
-with st.expander("⚠️ GESTÃO DE RISCO E RECOMENDAÇÃO FINAL", expanded=True):
-    rr_ratio = abs(u["Close"] - tp3) / max(abs(u["Close"] - sl), 1e-10)
-    print_terminal(f"""
-🚨 VEREDICTO FINAL: {direcao} (Confiança Institucional: {abs(50 - s['prob_alta']) * 2:.0f}%)
+with st.expander("⚠️ CENÁRIO E GESTÃO DE RISCO", expanded=True):
+    if direcao == "NEUTRO":
+        print_terminal("""
+• CENÁRIO DE REFERÊNCIA: NEUTRO
+
+• Cenário neutro: níveis direcionais de entrada, SL e TP não são apresentados.
+
+-- Desenvolvido por BFAS76 Charts ©
+        """)
+    else:
+        rr_ratio = abs(u["Close"] - tp3) / max(abs(u["Close"] - sl), 1e-10)
+        print_terminal(f"""
+• CENÁRIO DE REFERÊNCIA: {simulation_direction}
 
 • Stop Loss Calculado (ATR): {sl:.2f}
 • Take Profit 1 (Seguro 1:1): {tp1:.2f}
@@ -201,4 +263,4 @@ with st.expander("⚠️ GESTÃO DE RISCO E RECOMENDAÇÃO FINAL", expanded=True
 • Risco/Retorno Recomendado:  1:{rr_ratio:.1f}
 
 -- Desenvolvido por BFAS76 Charts ©
-    """)
+        """)

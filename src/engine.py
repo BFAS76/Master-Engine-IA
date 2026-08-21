@@ -4,22 +4,66 @@ from scipy.signal import argrelextrema
 
 
 class InstitutionalEngine:
-    def __init__(self, df: pd.DataFrame):
+    _REQUIRED_COLUMNS = {"Open", "High", "Low", "Close", "Volume"}
+    _BARS_PER_DAY = {"5m": 288, "15m": 96, "1h": 24, "4h": 6, "1d": 1}
+
+    def __init__(self, df: pd.DataFrame, timeframe: str | None = None):
+        self._validate_input(df)
         self.df = df.copy()
+        self.timeframe = timeframe or self._infer_timeframe(df.index)
+        if self.timeframe not in self._BARS_PER_DAY:
+            supported = ", ".join(self._BARS_PER_DAY)
+            raise ValueError(f"Unsupported timeframe {self.timeframe!r}; expected one of: {supported}")
+
+    @classmethod
+    def _validate_input(cls, df: pd.DataFrame) -> None:
+        if not isinstance(df, pd.DataFrame):
+            raise ValueError("OHLCV input must be a pandas DataFrame")
+
+        missing = cls._REQUIRED_COLUMNS.difference(df.columns)
+        if missing:
+            names = ", ".join(sorted(missing))
+            raise ValueError(f"OHLCV input is missing required columns: {names}")
+        if len(df) < 20:
+            raise ValueError("OHLCV input requires at least 20 candles")
+
+        values = df[list(cls._REQUIRED_COLUMNS)].apply(pd.to_numeric, errors="coerce")
+        if not np.isfinite(values.to_numpy(dtype=float)).all():
+            raise ValueError("OHLCV input must contain only finite numeric values")
+
+    @staticmethod
+    def _infer_timeframe(index: pd.Index) -> str:
+        if not isinstance(index, pd.DatetimeIndex) or len(index) < 2:
+            return "1d"
+
+        seconds = float(index.to_series().diff().dropna().median().total_seconds())
+        candidates = {300: "5m", 900: "15m", 3600: "1h", 14400: "4h", 86400: "1d"}
+        return min(candidates.items(), key=lambda item: abs(item[0] - seconds))[1]
 
     def processar_tudo(self) -> tuple[pd.DataFrame, dict, np.ndarray, np.ndarray]:
         df = self.df
         close, high, low = df["Close"], df["High"], df["Low"]
 
         preco_atual = float(close.iloc[-1])
-        preco_24h_atras = float(close.iloc[-20] if len(close) > 20 else close.iloc[0])
+        bars_per_day = self._BARS_PER_DAY[self.timeframe]
+        lookback_position = max(0, len(close) - bars_per_day - 1)
+        preco_24h_atras = float(close.iloc[lookback_position])
         var_24h = (preco_atual - preco_24h_atras) / preco_24h_atras * 100
         alta_24h = float(high.tail(20).max())
         baixa_24h = float(low.tail(20).min())
 
         df["EMA_200"] = close.ewm(span=200).mean()
         df["SMA_20"] = close.rolling(20).mean()
-        df["ATR"] = (high - low).rolling(14).mean()
+        previous_close = close.shift(1)
+        true_range = pd.concat(
+            [
+                high - low,
+                (high - previous_close).abs(),
+                (low - previous_close).abs(),
+            ],
+            axis=1,
+        ).max(axis=1)
+        df["ATR"] = true_range.rolling(14).mean()
 
         delta = close.diff()
         gain = delta.where(delta > 0, 0).rolling(14).mean()
@@ -46,9 +90,14 @@ class InstitutionalEngine:
 
         returns = close.pct_change().dropna()
         vol_std = float(returns.std()) if len(returns) > 1 else 1e-10
-        volatilidade_anual = vol_std * np.sqrt(252) * 100
+        annual_periods = 252 * bars_per_day
+        volatilidade_anual = vol_std * np.sqrt(annual_periods) * 100
         retorno_total = (float(close.iloc[-1]) / float(close.iloc[0]) - 1) * 100
-        sharpe = (float(returns.mean()) / vol_std) * np.sqrt(252) if vol_std != 0 else 0
+        sharpe = (
+            (float(returns.mean()) / vol_std) * np.sqrt(annual_periods)
+            if vol_std != 0
+            else 0
+        )
         max_drawdown = float((close / close.cummax() - 1).min()) * 100
         win_rate = float((returns > 0).mean()) * 100
         var_95 = float(np.percentile(returns, 5)) * 100
@@ -81,9 +130,12 @@ class InstitutionalEngine:
         u_l = float(low.iloc[lows_idx[-1]]) if len(lows_idx) > 0 else float(low.min())
         retracao_fibo = abs(u_h - preco_atual) / (abs(u_h - u_l) + 1e-10)
 
-        # Monte Carlo — seed fixo para resultado determinístico por sessão
+        # Monte Carlo — retorno observado como drift e seed fixa para reprodutibilidade
+        log_returns = np.log(close / close.shift(1)).dropna()
+        drift = float(log_returns.mean()) if not log_returns.empty else 0.0
+        log_vol = float(log_returns.std()) if len(log_returns) > 1 else 0.0
         rng = np.random.default_rng(seed=42)
-        sims = preco_atual * np.exp(rng.normal(0, vol_std, 8_000))
+        sims = preco_atual * np.exp(rng.normal(drift, log_vol, 8_000))
         prob_alta = float((sims > preco_atual).mean()) * 100
 
         sinal_c = (

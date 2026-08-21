@@ -1,25 +1,36 @@
-import sys; sys.path.insert(0, '.')
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+import pytest
+
 from src.engine import InstitutionalEngine
-import yfinance as yf, pandas as pd
 
-df = yf.download('ETH-USD', period='5d', interval='15m', auto_adjust=True, progress=False)
-if isinstance(df.columns, pd.MultiIndex):
-    df.columns = df.columns.get_level_values(0)
 
-engine = InstitutionalEngine(df)
-df2, s, _, _ = engine.processar_tudo()
+def make_gap_frame() -> pd.DataFrame:
+    index = pd.date_range("2026-01-01", periods=20, freq="1D")
+    close = np.full(20, 100.0)
+    high = np.full(20, 101.0)
+    low = np.full(20, 99.0)
+    open_ = np.full(20, 100.0)
+    open_[-1], high[-1], low[-1], close[-1] = 120.0, 121.0, 119.0, 120.0
+    return pd.DataFrame(
+        {"Open": open_, "High": high, "Low": low, "Close": close, "Volume": 1_000.0},
+        index=index,
+    )
 
-bull = int(df2["BullishOB"].sum())
-bear = int(df2["BearishOB"].sum())
-print(f"Bullish OBs detectados: {bull}")
-print(f"Bearish OBs detectados: {bear}")
 
-if bull > 0:
-    row = df2[df2["BullishOB"]].iloc[-1]
-    is_bearish_candle = row["Close"] < row["Open"]
-    print(f"Bullish OB - vela bearish (correto=True): {is_bearish_candle}")
+def test_atr_uses_true_range_and_includes_price_gaps() -> None:
+    processed, *_ = InstitutionalEngine(make_gap_frame()).processar_tudo()
 
-if bear > 0:
-    row = df2[df2["BearishOB"]].iloc[-1]
-    is_bullish_candle = row["Close"] > row["Open"]
-    print(f"Bearish OB - vela bullish (correto=True): {is_bullish_candle}")
+    expected_last_atr = (13 * 2.0 + 21.0) / 14.0
+    assert processed["ATR"].iloc[-1] == pytest.approx(expected_last_atr)
+
+
+def test_order_blocks_do_not_require_network_data() -> None:
+    frame = make_gap_frame()
+
+    processed, *_ = InstitutionalEngine(frame).processar_tudo()
+
+    assert processed["OB"].dtype == bool
+    assert processed["OB"].index.equals(frame.index)
