@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import ast
+import hashlib
+import json
 import runpy
 from contextlib import nullcontext
 from numbers import Real
@@ -11,6 +13,61 @@ import pandas as pd
 import pytest
 
 from src.engine import InstitutionalEngine
+from src.assets import ASSETS
+
+
+def _configured_assets() -> list[tuple[str, str, str, str]]:
+    return [
+        (category, label, symbols["yf"], symbols["tv"])
+        for category, assets in ASSETS.items()
+        for label, symbols in assets.items()
+    ]
+
+
+def test_nasdaq_100_uses_the_official_yahoo_index_symbol() -> None:
+    nasdaq = ASSETS["📊 Índices Globais"]["Nasdaq 100"]
+
+    assert nasdaq["yf"] == "^NDX"
+
+
+def test_nasdaq_100_uses_the_embeddable_tradingview_cfd_proxy() -> None:
+    nasdaq = ASSETS["📊 Índices Globais"]["Nasdaq 100"]
+
+    # Visual CFD proxy for the widget; it is not Yahoo ^NDX's data series.
+    assert nasdaq["tv"] == "CAPITALCOM:US100"
+
+
+def test_nasdaq_100_does_not_use_the_composite_for_yahoo() -> None:
+    nasdaq = ASSETS["📊 Índices Globais"]["Nasdaq 100"]
+
+    assert nasdaq["yf"] != "^IXIC"
+
+
+def test_nasdaq_100_does_not_use_the_unavailable_widget_symbol() -> None:
+    nasdaq = ASSETS["📊 Índices Globais"]["Nasdaq 100"]
+
+    assert nasdaq["tv"] != "NASDAQ:NDX"
+
+
+def test_other_asset_mappings_remain_unchanged() -> None:
+    other_assets = [entry for entry in _configured_assets() if entry[1] != "Nasdaq 100"]
+    serialized = json.dumps(
+        other_assets,
+        ensure_ascii=False,
+        separators=(",", ":"),
+    ).encode("utf-8")
+
+    assert hashlib.sha256(serialized).hexdigest().upper() == (
+        "1F9B97D6C2A0F1E0A8EBF7D38DEE91222B3025E5FBF39B5EDBFC3CCEB0B41BA2"
+    )
+
+
+def test_asset_catalog_keeps_49_unique_yahoo_and_tradingview_symbols() -> None:
+    configured_assets = _configured_assets()
+
+    assert len(configured_assets) == 49
+    assert len({entry[2] for entry in configured_assets}) == 49
+    assert len({entry[3] for entry in configured_assets}) == 49
 
 
 def load_simulation_direction():

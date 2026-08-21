@@ -14,7 +14,7 @@ ASSETS: dict[str, dict[str, dict[str, str]]] = {
     },
     "📊 Índices Globais": {
         "S&P 500":         {"yf": "^GSPC",  "tv": "CAPITALCOM:US500"},
-        "Nasdaq 100":      {"yf": "^IXIC",  "tv": "CAPITALCOM:US100"},
+        "Nasdaq 100":      {"yf": "^NDX",   "tv": "CAPITALCOM:US100"},
         "Dow Jones (DJI)": {"yf": "^DJI",   "tv": "CAPITALCOM:US30"},
         "Russell 2000":    {"yf": "^RUT",   "tv": "CAPITALCOM:US2000"},
         "DAX 40":          {"yf": "^GDAXI", "tv": "CAPITALCOM:DE40"},
