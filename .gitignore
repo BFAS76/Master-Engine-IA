@@ -1,13 +1,26 @@
-# Python
+# Python e testes
 __pycache__/
 *.py[cod]
 *.pyo
 .venv/
 venv/
 env/
+.pytest_cache/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Ambiente e segredos
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+credentials*
+secrets*
+
+# Logs
+*.log
 
 # OS
 .DS_Store
@@ -17,3 +30,14 @@ Thumbs.db
 .vscode/
 .idea/
 *.swp
+
+# Codex e Ruflo locais
+.codex/
+.agents/
+.claude/
+.claude-flow/
+.swarm/
+.mcp.json
+AGENTS.md
+CLAUDE.md
+ruvector.db
