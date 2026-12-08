@@ -11,6 +11,7 @@ import yfinance as yf
 from src.engine import InstitutionalEngine
 from src.assets import ASSETS
 from src.chart import build_chart
+from src.tradingview import TradingViewError, read_snapshot
 
 st.set_page_config(page_title="BFAS76 Charts - Master Engine IA", layout="wide")
 st.markdown("""
@@ -113,6 +114,42 @@ if ticker_manual:
         ticker_yf = ticker_validado
         ticker_tv = ticker_validado.replace("=X", "").replace("-USD", "USDT").split(".")[0]
         ativo_label = ticker_validado
+
+def mostrar_tabela_leitura(frame: pd.DataFrame) -> None:
+    table = frame.to_html(index=False, escape=True, border=0)
+    st.markdown(
+        f'<div style="max-height:320px;overflow:auto">{table}</div>',
+        unsafe_allow_html=True,
+    )
+
+
+# --- LEITURA DO TRADINGVIEW ---
+with st.expander("TradingView Desktop · leitura do gráfico"):
+    if st.button("Ler gráfico aberto"):
+        try:
+            snapshot = read_snapshot()
+        except TradingViewError as error:
+            st.warning(str(error))
+        else:
+            resolution = snapshot["resolution"]
+            timeframe = f"{resolution} min" if resolution.isdecimal() else resolution
+            st.write(f'{snapshot["symbol"]} · {timeframe}')
+            bars = pd.DataFrame(snapshot["bars"])[
+                ["time_utc", "open", "high", "low", "close", "volume"]
+            ]
+            mostrar_tabela_leitura(bars)
+            fields = [
+                {"Indicador": study["name"].strip(), "Campo": name, "Valor": value}
+                for study in snapshot["studies"]
+                for name, value in study["values"].items()
+                if value is not None and str(value).strip()
+            ]
+            if fields:
+                st.caption("Valores da Janela de Dados. A hora da vela dos indicadores não é devolvida.")
+                mostrar_tabela_leitura(pd.DataFrame(fields))
+            else:
+                st.caption("Sem valores de indicadores nesta leitura.")
+
 
 # --- DADOS + MOTOR ---
 df_raw = carregar_dados(ticker_yf, timeframe_str)

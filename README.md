@@ -57,6 +57,18 @@ Abre em http://localhost:8501
 
 O projeto inclui configuração de Codespaces para preparar dependências, iniciar Streamlit e encaminhar a porta 8501; o arranque depende da conclusão bem-sucedida da preparação do ambiente.
 
+## TradingView Desktop local
+
+O painel **TradingView Desktop · leitura do gráfico** usa o leitor incluído em
+`src/tradingview-reader.mjs`. Requer Node.js 22 ou superior no PATH e um gráfico aberto
+no TradingView Desktop com depuração em `127.0.0.1:9222`. Corre o dashboard
+na mesma máquina com `python -m streamlit run app.py --server.address 127.0.0.1`
+e carrega em **Ler gráfico aberto**.
+
+O painel mostra velas com hora UTC e os valores da Janela de Dados. O leitor
+não devolve a hora da vela dos indicadores. A fonte de dados do motor
+de análise continua a ser o Yahoo Finance.
+
 ## Estrutura
 
 ```text
