@@ -10,7 +10,6 @@ import yfinance as yf
 
 from src.engine import InstitutionalEngine
 from src.assets import ASSETS
-from src.chart import build_chart
 from src.tradingview import TradingViewError, read_snapshot
 
 st.set_page_config(page_title="BFAS76 Charts - Master Engine IA", layout="wide")
@@ -159,7 +158,7 @@ if df_raw.empty:
     st.stop()
 
 engine = InstitutionalEngine(df_raw)
-df, s, idx_h, idx_l = engine.processar_tudo()
+df, s, _, _ = engine.processar_tudo()
 u = df.iloc[-1]
 
 simulation_direction = _simulation_direction(s["prob_alta"])
@@ -226,11 +225,6 @@ components.html(f"""
 </div>
 """, height=650)
 
-# --- GRÁFICO DE ANÁLISE PLOTLY ---
-st.markdown("### 📊 Gráfico de Análise - BFAS76 Engine")
-fig = build_chart(df, s, sl, tp1, tp2, tp3, direcao, ativo_label, idx_h, idx_l)
-st.plotly_chart(fig, use_container_width=True)
-
 # --- MÓDULOS RELATÓRIO ---
 st.markdown("### 🔍 Detalhamento Institucional - BFAS76 Charts")
 
@@ -261,12 +255,6 @@ with st.expander("📐 WEGD (Wyckoff, Elliott, Gann, Dow)"):
 • 📊 WYCKOFF: Fase: {fase_w} | Composite Man: {c_man}
 • 🌊 ELLIOTT: {onda_e} (Progresso Fibo: {progresso_e}) | Próxima Onda: {prox_onda}
 • 📉 DOW: Tendência Primária {tendencia} | Secundária {tendencia}
-    """)
-
-with st.expander("🎯 PADRÕES HARMÓNICOS (Fibonacci)"):
-    print_terminal("""
-• O gráfico apresenta apenas padrões Gartley, Bat e Crab validados pela estrutura XABCD.
-• A qualidade estrutural mede proximidade aos rácios definidos no modelo; não representa probabilidade de sucesso.
     """)
 
 with st.expander("🎲 MONTE CARLO & ESTATÍSTICAS (8000 Simulações)"):

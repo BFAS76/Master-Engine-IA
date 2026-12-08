@@ -221,8 +221,8 @@ def run_controlled_app_scenario(
     monkeypatch: pytest.MonkeyPatch,
     prob_alta: float,
     atr_value,
-) -> tuple[tuple, str]:
-    """Execute app.py with local deterministic substitutes and capture its outputs."""
+) -> str:
+    """Execute app.py with local deterministic substitutes and capture its risk output."""
     import src.chart as chart_module
     import src.engine as engine_module
     import streamlit as st
@@ -254,7 +254,8 @@ def run_controlled_app_scenario(
         "sharpe": 1.0,
         "max_dd": -5.0,
     }
-    chart_calls: list[tuple] = []
+    plotly_calls: list[object] = []
+    embedded_charts: list[str] = []
     rendered_markdown: list[str] = []
 
     class EngineStub:
@@ -270,67 +271,66 @@ def run_controlled_app_scenario(
     def selectbox(_label, options, index=0, **_kwargs):
         return list(options)[index]
 
-    def chart_sentinel(*args, **kwargs):
-        chart_calls.append(args)
-        return object()
-
     monkeypatch.setattr(engine_module, "InstitutionalEngine", EngineStub)
-    monkeypatch.setattr(chart_module, "build_chart", chart_sentinel)
+    monkeypatch.setattr(chart_module, "build_chart", lambda *_args: object())
     monkeypatch.setattr(st, "set_page_config", lambda **_kwargs: None)
     monkeypatch.setattr(
         st, "markdown", lambda text, **_kwargs: rendered_markdown.append(str(text))
     )
     monkeypatch.setattr(st, "cache_data", cache_data_passthrough)
     monkeypatch.setattr(st, "subheader", lambda *_args, **_kwargs: None)
-    monkeypatch.setattr(st, "plotly_chart", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(st, "plotly_chart", lambda fig, **_kwargs: plotly_calls.append(fig))
     monkeypatch.setattr(st, "expander", lambda *_args, **_kwargs: nullcontext())
     monkeypatch.setattr(st.sidebar, "title", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(st.sidebar, "caption", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(st.sidebar, "selectbox", selectbox)
     monkeypatch.setattr(st.sidebar, "text_input", lambda *_args, **_kwargs: "")
-    monkeypatch.setattr(components, "html", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(components, "html", lambda html, **_kwargs: embedded_charts.append(html))
     monkeypatch.setattr(yf, "download", lambda *_args, **_kwargs: frame.copy())
 
     runpy.run_path("app.py", run_name="__test_neutral_app__")
 
-    assert len(chart_calls) == 1
+    assert not plotly_calls
+    assert len(embedded_charts) == 1
+    assert "new TradingView.widget" in embedded_charts[0]
     risk_output = next(
         text for text in rendered_markdown if "CENÁRIO DE REFERÊNCIA" in text
     )
-    return chart_calls[0], risk_output
+    return risk_output
 
 
 @pytest.mark.parametrize(
-    ("prob_alta", "expected_direction", "expected_levels"),
+    ("prob_alta", "expected_scenario", "expected_levels"),
     (
-        (49.999, "VENDA", (113.0, 107.0, 104.0, 101.0)),
-        (50.001, "COMPRA", (107.0, 113.0, 116.0, 119.0)),
+        (49.999, "BAIXA", (113.0, 107.0, 104.0, 101.0)),
+        (50.001, "ALTA", (107.0, 113.0, 116.0, 119.0)),
     ),
 )
-def test_directional_scenarios_preserve_chart_levels_and_risk_text(
+def test_directional_scenarios_preserve_risk_levels(
     monkeypatch: pytest.MonkeyPatch,
     prob_alta: float,
-    expected_direction: str,
+    expected_scenario: str,
     expected_levels: tuple[float, ...],
 ) -> None:
-    chart_args, risk_output = run_controlled_app_scenario(monkeypatch, prob_alta, 2.0)
+    risk_output = run_controlled_app_scenario(monkeypatch, prob_alta, 2.0)
 
-    assert chart_args[2:6] == pytest.approx(expected_levels)
-    assert chart_args[6] == expected_direction
-    assert "Stop Loss Calculado" in risk_output
-    assert "Take Profit 1" in risk_output
-    assert "Take Profit 2" in risk_output
-    assert "Take Profit 3" in risk_output
+    assert f"CENÁRIO DE REFERÊNCIA: {expected_scenario}" in risk_output
+    labels = (
+        "Stop Loss Calculado (ATR)",
+        "Take Profit 1 (Seguro 1:1)",
+        "Take Profit 2 (Médio)",
+        "Take Profit 3 (Swing)",
+    )
+    for label, level in zip(labels, expected_levels):
+        assert any(line.startswith(f"\u2022 {label}:") and line.rsplit(":", 1)[1].strip() == f"{level:.2f}"
+                   for line in risk_output.splitlines())
     assert "Risco/Retorno Recomendado" in risk_output
 
 
-def test_neutral_scenario_passes_no_levels_and_omits_directional_risk_text(
+def test_neutral_scenario_omits_directional_risk_text(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    chart_args, risk_output = run_controlled_app_scenario(monkeypatch, 50.0, 2.0)
-
-    assert chart_args[2:6] == (None, None, None, None)
-    assert chart_args[6] == "NEUTRO"
+    risk_output = run_controlled_app_scenario(monkeypatch, 50.0, 2.0)
     assert "CENÁRIO DE REFERÊNCIA: NEUTRO" in risk_output
     assert (
         "Cenário neutro: níveis direcionais de entrada, SL e TP não são apresentados."
@@ -348,12 +348,8 @@ def test_neutral_scenario_passes_no_levels_and_omits_directional_risk_text(
 def test_neutral_scenario_does_not_use_atr_for_directional_calculation(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    chart_args, _risk_output = run_controlled_app_scenario(
-        monkeypatch, 50.0, FailingAtr()
-    )
-
-    assert chart_args[2:6] == (None, None, None, None)
-    assert chart_args[6] == "NEUTRO"
+    risk_output = run_controlled_app_scenario(monkeypatch, 50.0, FailingAtr())
+    assert "CENÁRIO DE REFERÊNCIA: NEUTRO" in risk_output
 
 
 @pytest.mark.parametrize(
@@ -377,8 +373,6 @@ def test_app_omits_unsupported_patterns_and_confidence_claims(prohibited: str) -
 @pytest.mark.parametrize(
     "required",
     (
-        "O gráfico apresenta apenas padrões Gartley, Bat e Crab validados pela estrutura XABCD.",
-        "A qualidade estrutural mede proximidade aos rácios definidos no modelo; não representa probabilidade de sucesso.",
         "Cenários simulados acima do preço atual",
         "Cenários simulados abaixo do preço atual",
         "Direção predominante da simulação",
@@ -387,7 +381,7 @@ def test_app_omits_unsupported_patterns_and_confidence_claims(prohibited: str) -
         "Simulação baseada no drift e na volatilidade históricos; não constitui previsão validada.",
     ),
 )
-def test_app_contains_honest_harmonic_and_simulation_language(required: str) -> None:
+def test_app_contains_honest_simulation_language(required: str) -> None:
     assert required in Path("app.py").read_text(encoding="utf-8")
 
 

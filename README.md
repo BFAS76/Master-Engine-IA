@@ -10,10 +10,9 @@ A atualização, disponibilidade e latência dependem dos fornecedores; os dados
 - **Score direcional**: resumo heurístico baseado em RSI, MACD e EMA-200; não corresponde a 44 sinais independentes
 - **Heurísticas SMC**: zonas de Order Block desenhadas no gráfico e contagens textuais de Fair Value Gaps e Breaks of Structure
 - **Resumos heurísticos**: Wyckoff, Elliott e Dow, derivados de RSI e tendência
-- **Padrões Harmónicos**: Gartley, Bat e Crab, validados por estrutura XABCD com pivôs alternados, rácios internos, endpoint AD/XA e conclusão nas últimas 200 velas
 - **Simulação**: 8 000 cenários baseados no drift e na volatilidade dos log-retornos históricos, apresentados como cenários acima e abaixo do preço atual
 - **Gestão de risco direcional**: SL e TP1/TP2/TP3 derivados do ATR para cenários de COMPRA ou VENDA; omitidos quando os cenários ficam exatamente equilibrados e a interface apresenta NEUTRO
-- **Dois gráficos**: widget TradingView incorporado e gráfico analítico Plotly separado, com indicadores e overlays calculados pelo projeto
+- **Gráfico incorporado**: widget oficial do TradingView
 - **Ativos**: 49 ativos pré-configurados em cinco categorias, além de entrada manual para tickers compatíveis com o Yahoo Finance
 
 A simulação não constitui previsão validada nem probabilidade calibrada de sucesso.
@@ -75,7 +74,7 @@ de análise continua a ser o Yahoo Finance.
 app.py                  # Entrypoint UI (Streamlit)
 src/
   engine.py             # Motor matemático
-  chart.py              # Gráfico analítico Plotly e padrões harmónicos
+  chart.py              # Renderização Plotly e padrões harmónicos (código e testes separados do dashboard)
   assets.py             # Ativos pré-configurados por categoria
 requirements.txt        # Dependências Python, algumas fixadas e outras com versão mínima
 packages.txt            # Pacotes de sistema para o devcontainer
