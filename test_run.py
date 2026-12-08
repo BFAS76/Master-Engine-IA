@@ -166,6 +166,14 @@ def test_simulation_direction_has_an_explicit_neutral_tie(
 
 
 @pytest.mark.parametrize(
+    ("up", "down", "expected"),
+    [(35, 25, "ALTA"), (25, 35, "BAIXA"), (25, 25, "NEUTRO"), (0, 0, "NEUTRO")],
+)
+def test_simulation_direction_compares_directional_shares_when_there_are_ties(up, down, expected):
+    assert load_simulation_direction()(up, down) == expected
+
+
+@pytest.mark.parametrize(
     "invalid",
     (True, np.bool_(False), float("nan"), float("inf"), -0.001, 100.001, "50", None),
 )

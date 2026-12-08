@@ -39,22 +39,25 @@ def validar_ticker_manual(value: str) -> str:
     return normalized
 
 
-def _simulation_direction(prob_alta: float) -> str:
-    """Classify a finite simulated percentage without forcing a directional tie."""
-    error_message = "prob_alta must be a finite real between 0 and 100"
-    if isinstance(prob_alta, (bool, np.bool_)) or not isinstance(prob_alta, Real):
-        raise ValueError(error_message)
+def _simulation_direction(prob_alta: float, prob_baixa: float | None = None) -> str:
+    """Compare directional shares, including when some simulations tie."""
+    def checked(value, name):
+        error_message = f"{name} must be a finite real between 0 and 100"
+        if isinstance(value, (bool, np.bool_)) or not isinstance(value, Real):
+            raise ValueError(error_message)
+        try:
+            probability = float(value)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError(error_message) from exc
+        if not np.isfinite(probability) or not 0.0 <= probability <= 100.0:
+            raise ValueError(error_message)
+        return probability
 
-    try:
-        probability = float(prob_alta)
-    except (TypeError, ValueError, OverflowError) as exc:
-        raise ValueError(error_message) from exc
-
-    if not np.isfinite(probability) or not 0.0 <= probability <= 100.0:
-        raise ValueError("prob_alta must be a finite real between 0 and 100")
-    if probability > 50.0:
+    up = checked(prob_alta, "prob_alta")
+    down = 100.0 - up if prob_baixa is None else checked(prob_baixa, "prob_baixa")
+    if up > down:
         return "ALTA"
-    if probability < 50.0:
+    if down > up:
         return "BAIXA"
     return "NEUTRO"
 
@@ -161,7 +164,7 @@ engine = InstitutionalEngine(df_raw)
 df, s, _, _ = engine.processar_tudo()
 u = df.iloc[-1]
 
-simulation_direction = _simulation_direction(s["prob_alta"])
+simulation_direction = _simulation_direction(s["prob_alta"], s["prob_baixa"])
 direcao = _trade_direction(simulation_direction)
 tendencia = "ALTA" if u["Close"] > df["EMA_200"].iloc[-1] else "BAIXA"
 
@@ -261,6 +264,7 @@ with st.expander("🎲 MONTE CARLO & ESTATÍSTICAS (8000 Simulações)"):
     print_terminal(f"""
 • Cenários simulados acima do preço atual: {s['prob_alta']:.1f}%
 • Cenários simulados abaixo do preço atual: {s['prob_baixa']:.1f}%
+• Cenários simulados iguais ao preço atual: {s.get('prob_empate', 0.0):.1f}%
 • Simulação baseada no drift e na volatilidade históricos; não constitui previsão validada.
 • Alvo Mediano: {s['alvo_med']:.2f}
 • Alvo Bullish Extremo: {s['alvo_bull']:.2f} | Alvo Bearish: {s['alvo_bear']:.2f}

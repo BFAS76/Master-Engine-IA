@@ -3,6 +3,15 @@ import pandas as pd
 from scipy.signal import argrelextrema
 
 
+def _wilder_average(values: pd.Series, period: int) -> pd.Series:
+    first = int(values.notna().argmax())
+    seed_position = first + period - 1
+    seeded = values.copy()
+    seeded.iloc[:seed_position] = np.nan
+    seeded.iloc[seed_position] = values.iloc[first:seed_position + 1].mean()
+    return seeded.ewm(alpha=1 / period, adjust=False).mean()
+
+
 class InstitutionalEngine:
     _REQUIRED_COLUMNS = {"Open", "High", "Low", "Close", "Volume"}
     _BARS_PER_DAY = {"5m": 288, "15m": 96, "1h": 24, "4h": 6, "1d": 1}
@@ -52,7 +61,7 @@ class InstitutionalEngine:
         alta_24h = float(high.tail(20).max())
         baixa_24h = float(low.tail(20).min())
 
-        df["EMA_200"] = close.ewm(span=200).mean()
+        df["EMA_200"] = close.ewm(span=200, adjust=False).mean()
         df["SMA_20"] = close.rolling(20).mean()
         previous_close = close.shift(1)
         true_range = pd.concat(
@@ -63,26 +72,37 @@ class InstitutionalEngine:
             ],
             axis=1,
         ).max(axis=1)
-        df["ATR"] = true_range.rolling(14).mean()
+        df["ATR"] = _wilder_average(true_range, 14)
 
         delta = close.diff()
-        gain = delta.where(delta > 0, 0).rolling(14).mean()
-        loss = (-delta.where(delta < 0, 0)).rolling(14).mean()
-        rsi = 100 - (100 / (1 + gain / (loss + 1e-10)))
+        gain = _wilder_average(delta.clip(lower=0), 14)
+        loss = _wilder_average(-delta.clip(upper=0), 14)
+        movement = gain + loss
+        rsi = (100 * gain / movement).mask(movement.eq(0), 50.0)
         df["RSI"] = rsi
 
-        ema12 = close.ewm(span=12).mean()
-        ema26 = close.ewm(span=26).mean()
-        macd = ema12 - ema26
-        signal = macd.ewm(span=9).mean()
-        macd_sinal = "COMPRA" if macd.iloc[-1] > signal.iloc[-1] else "VENDA"
+        ema12 = close.ewm(span=12, adjust=False).mean()
+        ema26 = close.ewm(span=26, adjust=False).mean()
+        df["MACD"] = ema12 - ema26
+        df["MACD_Signal"] = df["MACD"].ewm(span=9, adjust=False).mean()
+        df["MACD_Histogram"] = df["MACD"] - df["MACD_Signal"]
+        histogram = float(df["MACD_Histogram"].iloc[-1])
+        macd_sinal = "NEUTRO"
+        if histogram > 0:
+            macd_sinal = "COMPRA"
+        elif histogram < 0:
+            macd_sinal = "VENDA"
 
         stoch_k = (
             (close - low.rolling(14).min())
             / (high.rolling(14).max() - low.rolling(14).min())
         ) * 100
         stoch_d = stoch_k.rolling(3).mean()
-        cci = (close - df["SMA_20"]) / (0.015 * close.rolling(20).std())
+        typical_price = (high + low + close) / 3
+        cci_window = typical_price.rolling(20)
+        deviation = cci_window.apply(lambda values: np.mean(np.abs(values - values.mean())), raw=True)
+        cci = ((typical_price - cci_window.mean()) / (0.015 * deviation)).mask(deviation.eq(0), 0.0)
+        df["CCI"] = cci
         williams_r = (
             (high.rolling(14).max() - close)
             / (high.rolling(14).max() - low.rolling(14).min())
@@ -107,7 +127,8 @@ class InstitutionalEngine:
         # SMC Order Block detection (corrected):
         # Bullish OB = last BEARISH candle before strong bullish impulse (support below price)
         # Bearish OB = last BULLISH candle before strong bearish impulse (resistance above price)
-        impulse = df["ATR"] * 1.5
+        # Keep the existing SMC threshold until its rules are reviewed separately.
+        impulse = true_range.rolling(14).mean() * 1.5
         df["BullishOB"] = (
             (close < df["Open"]) &                          # bearish candle
             (close.shift(-3) > high + impulse.shift(-3))   # strong up move within 3 candles
@@ -137,6 +158,8 @@ class InstitutionalEngine:
         rng = np.random.default_rng(seed=42)
         sims = preco_atual * np.exp(rng.normal(drift, log_vol, 8_000))
         prob_alta = float((sims > preco_atual).mean()) * 100
+        prob_baixa = float((sims < preco_atual).mean()) * 100
+        prob_empate = float((sims == preco_atual).mean()) * 100
 
         sinal_c = (
             int(float(rsi.iloc[-1]) / 10)
@@ -169,7 +192,8 @@ class InstitutionalEngine:
             "win_rate": win_rate,
             "var_95": var_95,
             "prob_alta": prob_alta,
-            "prob_baixa": 100 - prob_alta,
+            "prob_baixa": prob_baixa,
+            "prob_empate": prob_empate,
             "alvo_bull": float(np.percentile(sims, 80)),
             "alvo_med": float(np.median(sims)),
             "alvo_bear": float(np.percentile(sims, 20)),
